@@ -1,0 +1,920 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Pathfinder — Running Routes</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <style>
+    /* ============================================================
+       BASE
+    ============================================================ */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      overflow: hidden;
+      background: #e8e4dc;
+      -webkit-tap-highlight-color: transparent;
+    }
+    button { border: none; background: none; cursor: pointer; font-family: inherit; }
+
+    /* ============================================================
+       MAP — always full screen behind everything
+    ============================================================ */
+    #map {
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      z-index: 1;
+    }
+
+    /* ============================================================
+       OVERLAYS — sit on top of map
+    ============================================================ */
+    .overlay {
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      z-index: 10;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .hidden { display: none !important; }
+
+    /* Summary covers map entirely */
+    #summary-screen {
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      z-index: 100;
+      background: #f5f3ff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+
+    /* ============================================================
+       TOP BAR (plan mode)
+    ============================================================ */
+    .top-bar {
+      pointer-events: auto;
+      padding: max(50px, calc(env(safe-area-inset-top) + 14px)) 14px 0;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .app-badge {
+      background: white;
+      border-radius: 20px;
+      padding: 7px 14px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #534AB7;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.12);
+    }
+    .location-pill {
+      background: white;
+      border-radius: 20px;
+      padding: 7px 12px;
+      font-size: 12px;
+      color: #666;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.12);
+    }
+
+    /* ============================================================
+       BOTTOM PANEL (plan mode)
+    ============================================================ */
+    .bottom-panel {
+      pointer-events: auto;
+      background: white;
+      border-radius: 20px 20px 0 0;
+      padding: 0 16px max(28px, env(safe-area-inset-bottom));
+      max-height: 72vh;
+      overflow-y: auto;
+      box-shadow: 0 -4px 20px rgba(0,0,0,0.12);
+    }
+    .handle {
+      width: 38px; height: 4px;
+      border-radius: 2px; background: #ddd;
+      margin: 10px auto 14px;
+    }
+    .section { margin-bottom: 14px; }
+    .section-label {
+      font-size: 11px; font-weight: 700;
+      color: #aaa; letter-spacing: 0.7px;
+      margin-bottom: 8px;
+    }
+
+    /* Distance */
+    .distance-row { display: flex; align-items: center; gap: 14px; }
+    .dist-btn {
+      width: 42px; height: 42px; border-radius: 21px;
+      background: #f0eeff; border: 1.5px solid #d8d4f0;
+      color: #534AB7; font-size: 22px;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .distance-value {
+      font-size: 24px; font-weight: 800; color: #534AB7;
+      min-width: 90px; text-align: center;
+    }
+
+    /* Button group */
+    .btn-group { display: flex; gap: 6px; }
+    .group-btn {
+      flex: 1; padding: 8px 4px;
+      border-radius: 10px; border: 1.5px solid #ddd;
+      font-size: 12px; font-weight: 500; color: #666;
+      background: white; transition: all 0.15s;
+    }
+    .group-btn.active {
+      border-color: #534AB7; background: #eeedfe;
+      color: #3c3489; font-weight: 700;
+    }
+
+    /* Toggle */
+    .toggle-row {
+      display: flex; align-items: center;
+      justify-content: space-between; padding: 4px 0;
+    }
+    .toggle-label { font-size: 14px; color: #333; }
+    .toggle { position: relative; display: inline-block; width: 44px; height: 24px; }
+    .toggle input { opacity: 0; width: 0; height: 0; }
+    .toggle-slider {
+      position: absolute; cursor: pointer;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: #ccc; border-radius: 24px; transition: 0.3s;
+    }
+    .toggle-slider:before {
+      content: ''; position: absolute;
+      height: 18px; width: 18px; left: 3px; bottom: 3px;
+      background: white; border-radius: 50%; transition: 0.3s;
+    }
+    .toggle input:checked + .toggle-slider { background: #534AB7; }
+    .toggle input:checked + .toggle-slider:before { transform: translateX(20px); }
+
+    /* Buttons */
+    .primary-btn {
+      width: 100%; padding: 15px; border-radius: 14px;
+      background: #534AB7; color: white;
+      font-size: 15px; font-weight: 700; margin: 6px 0;
+    }
+    .primary-btn:disabled { opacity: 0.6; }
+    .start-btn {
+      width: 100%; padding: 16px; border-radius: 14px;
+      background: #534AB7; color: white;
+      font-size: 16px; font-weight: 800; margin-top: 6px;
+    }
+    .divider { height: 1px; background: #eee; margin: 12px 0; }
+
+    /* Route cards */
+    .route-cards { display: flex; flex-direction: column; gap: 8px; margin: 4px 0; }
+    .route-card {
+      border: 1.5px solid #eee; border-radius: 14px;
+      padding: 12px; cursor: pointer; background: white;
+      transition: border-color 0.15s;
+    }
+    .route-card.selected { border-color: var(--c); background: #faf9ff; }
+    .card-header { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .color-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+    .card-name { font-size: 13px; font-weight: 700; color: #222; flex: 1; }
+    .selected-badge {
+      font-size: 11px; font-weight: 700;
+      padding: 2px 8px; border-radius: 10px;
+    }
+    .card-stats { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+    .card-dist { font-size: 20px; font-weight: 800; }
+    .card-gain { font-size: 13px; color: #666; }
+    .card-tag { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 10px; }
+    .elev-chart { height: 28px; display: flex; align-items: flex-end; gap: 1.5px; }
+    .elev-bar { flex: 1; border-radius: 1px; opacity: 0.65; min-height: 2px; }
+
+    /* ============================================================
+       TURN CARD (run mode)
+    ============================================================ */
+    .turn-card {
+      pointer-events: auto;
+      margin: max(50px, calc(env(safe-area-inset-top) + 14px)) 12px 0;
+      background: white; border-radius: 18px;
+      padding: 14px; display: flex; align-items: center; gap: 12px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.14);
+    }
+    .turn-icon {
+      width: 52px; height: 52px; border-radius: 14px;
+      background: #eeedfe; display: flex;
+      align-items: center; justify-content: center;
+      font-size: 26px; flex-shrink: 0;
+    }
+    .turn-info { flex: 1; }
+    .turn-instruction { font-size: 15px; font-weight: 800; color: #111; line-height: 1.3; }
+    .turn-street { font-size: 12px; color: #888; margin-top: 3px; }
+    .next-hint { text-align: center; flex-shrink: 0; }
+    .next-hint-label { font-size: 10px; color: #aaa; }
+    .next-hint-arrow { font-size: 18px; color: #666; }
+
+    /* ============================================================
+       STATS BAR (run mode)
+    ============================================================ */
+    .stats-bar {
+      pointer-events: auto; background: white;
+      border-radius: 20px 20px 0 0;
+      padding: 12px 16px max(28px, env(safe-area-inset-bottom));
+      box-shadow: 0 -4px 20px rgba(0,0,0,0.12);
+    }
+    .paused-banner {
+      background: #fff3cd; border-radius: 10px;
+      padding: 8px; text-align: center;
+      font-size: 13px; font-weight: 700; color: #856404;
+      margin-bottom: 10px;
+    }
+    .stats-row { display: flex; align-items: center; margin-bottom: 12px; }
+    .stat-cell { flex: 1; text-align: center; }
+    .stat-value { font-size: 18px; font-weight: 800; color: #111; }
+    .stat-label { font-size: 10px; color: #aaa; margin-top: 2px; }
+    .stat-div { width: 1px; height: 34px; background: #eee; }
+    .ctrl-row { display: flex; gap: 8px; }
+    .ctrl-btn {
+      flex: 1; padding: 10px 6px; border-radius: 12px;
+      border: 1.5px solid #ddd; font-size: 13px;
+      font-weight: 700; color: #333; background: white;
+    }
+    .ctrl-btn.muted { border-color: #ffcccc; background: #fff5f5; color: #cc3333; }
+    .ctrl-btn.active { border-color: #534AB7; background: #f0eeff; color: #534AB7; }
+    .end-btn {
+      padding: 10px 18px; border-radius: 12px;
+      border: 1.5px solid #ffcccc; background: #fff0f0;
+      font-size: 13px; font-weight: 800; color: #cc3333;
+    }
+
+    /* ============================================================
+       SUMMARY SCREEN
+    ============================================================ */
+    .summary-card {
+      background: white; border-radius: 24px;
+      padding: 32px 24px; width: 100%; max-width: 360px;
+      text-align: center;
+      box-shadow: 0 8px 40px rgba(83,74,183,0.15);
+    }
+    .sum-emoji { font-size: 52px; margin-bottom: 12px; }
+    .sum-title { font-size: 26px; font-weight: 900; color: #111; margin-bottom: 4px; }
+    .sum-subtitle { font-size: 14px; color: #888; margin-bottom: 24px; }
+    .sum-stats { display: flex; gap: 12px; margin-bottom: 28px; }
+    .sum-stat { flex: 1; background: #f5f3ff; border-radius: 14px; padding: 14px 8px; }
+    .sum-val { font-size: 22px; font-weight: 900; color: #534AB7; }
+    .sum-lbl { font-size: 11px; color: #888; margin-top: 3px; }
+
+    /* ============================================================
+       LOADING OVERLAY
+    ============================================================ */
+    #loading {
+      position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(255,255,255,0.75); z-index: 200;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 14px;
+    }
+    .spinner {
+      width: 44px; height: 44px;
+      border: 4px solid #eeedfe; border-top-color: #534AB7;
+      border-radius: 50%; animation: spin 0.8s linear infinite;
+    }
+    .loading-text { font-size: 14px; color: #534AB7; font-weight: 600; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .leaflet-control-attribution { font-size: 10px !important; }
+  </style>
+</head>
+<body>
+
+<!-- MAP -->
+<div id="map"></div>
+
+<!-- ============================================================
+     PLAN OVERLAY
+============================================================ -->
+<div class="overlay" id="plan-overlay">
+  <div class="top-bar">
+    <div class="app-badge">📍 Pathfinder</div>
+    <div class="location-pill" id="loc-pill">Getting location…</div>
+  </div>
+  <div class="bottom-panel">
+    <div class="handle"></div>
+
+    <div class="section">
+      <div class="section-label">DISTANCE</div>
+      <div class="distance-row">
+        <button class="dist-btn" onclick="changeDist(-0.5)">−</button>
+        <span id="dist-display" class="distance-value">5.0 mi</span>
+        <button class="dist-btn" onclick="changeDist(0.5)">+</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-label">ELEVATION PREFERENCE</div>
+      <div class="btn-group">
+        <button class="group-btn" data-v="flat" onclick="setElev(this)">Flat</button>
+        <button class="group-btn" data-v="moderate" onclick="setElev(this)">Moderate</button>
+        <button class="group-btn" data-v="hilly" onclick="setElev(this)">Hilly</button>
+        <button class="group-btn active" data-v="any" onclick="setElev(this)">Any</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="toggle-row">
+        <span class="toggle-label">Avoid major roads</span>
+        <label class="toggle">
+          <input type="checkbox" id="avoid-roads" checked>
+          <span class="toggle-slider"></span>
+        </label>
+      </div>
+    </div>
+
+    <button class="primary-btn" id="gen-btn" onclick="handleGenerate()">Find routes</button>
+
+    <div id="route-section" class="hidden">
+      <div class="divider"></div>
+      <div class="section-label">ROUTE OPTIONS — tap to preview on map</div>
+      <div class="route-cards" id="route-cards"></div>
+      <button class="start-btn" id="start-btn" onclick="handleStart()">Start Route A →</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     RUN OVERLAY
+============================================================ -->
+<div class="overlay hidden" id="run-overlay">
+  <div class="turn-card">
+    <div class="turn-icon" id="turn-arrow">↑</div>
+    <div class="turn-info">
+      <div class="turn-instruction" id="turn-text">Starting your run…</div>
+      <div class="turn-street" id="turn-street"></div>
+    </div>
+    <div class="next-hint">
+      <div class="next-hint-label" id="next-label"></div>
+      <div class="next-hint-arrow" id="next-arrow"></div>
+    </div>
+  </div>
+  <div class="stats-bar">
+    <div class="paused-banner hidden" id="pause-banner">⏸ Paused</div>
+    <div class="stats-row">
+      <div class="stat-cell"><div class="stat-value" id="s-dist">0.00</div><div class="stat-label">miles done</div></div>
+      <div class="stat-div"></div>
+      <div class="stat-cell"><div class="stat-value" id="s-time">0:00</div><div class="stat-label">elapsed</div></div>
+      <div class="stat-div"></div>
+      <div class="stat-cell"><div class="stat-value" id="s-pace">--:--</div><div class="stat-label">/ mile</div></div>
+      <div class="stat-div"></div>
+      <div class="stat-cell"><div class="stat-value" id="s-left">--</div><div class="stat-label">remaining</div></div>
+    </div>
+    <div class="ctrl-row">
+      <button class="ctrl-btn" id="audio-btn" onclick="toggleAudio()">🔊 Audio on</button>
+      <button class="ctrl-btn" id="pause-btn" onclick="togglePause()">⏸ Pause</button>
+      <button class="end-btn" onclick="confirmEnd()">■ End</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     SUMMARY SCREEN
+============================================================ -->
+<div id="summary-screen" class="hidden">
+  <div class="summary-card">
+    <div class="sum-emoji">🏃</div>
+    <div class="sum-title">Run complete!</div>
+    <div class="sum-subtitle" id="sum-name">Route A</div>
+    <div class="sum-stats">
+      <div class="sum-stat"><div class="sum-val" id="sum-dist">0.00</div><div class="sum-lbl">miles</div></div>
+      <div class="sum-stat"><div class="sum-val" id="sum-time">0:00</div><div class="sum-lbl">time</div></div>
+      <div class="sum-stat"><div class="sum-val" id="sum-pace">--:--</div><div class="sum-lbl">/ mile</div></div>
+    </div>
+    <button class="primary-btn" onclick="resetApp()">Plan another run</button>
+  </div>
+</div>
+
+<!-- LOADING -->
+<div id="loading" class="hidden">
+  <div class="spinner"></div>
+  <div class="loading-text" id="load-text">Finding routes…</div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+// ============================================================
+// ★  CONFIGURATION — the only section you need to edit
+// ============================================================
+const CFG = {
+  // Get your FREE key at https://openrouteservice.org/dev/#/signup
+  // Paste it below between the quotes, replacing the placeholder
+  ORS_KEY: 'eyJvcmciOiI1YjNjZTM1OTc4NTExMTAwMDFjZjYyNDgiLCJpZCI6IjRmMzZlNjkyZjljNTRlYTc4YzM0ZjMzOTc1Nzg5NWZkIiwiaCI6Im11cm11cjY0In0=',
+
+  COLORS: ['#534AB7', '#1D9E75', '#378ADD'],
+  NAMES:  ['Route A', 'Route B', 'Route C'],
+  TURN_METERS: 50,       // metres from waypoint before announcing turn
+  MPM: 1609.34,          // metres per mile
+};
+
+// ============================================================
+// STATE
+// ============================================================
+const S = {
+  loc: null,
+  miles: 5,
+  elev: 'any',
+  routes: [],
+  sel: 0,
+  // run
+  stepIdx: 0,
+  done: 0,
+  secs: 0,
+  speed: 0,
+  audioOn: true,
+  paused: false,
+  watchId: null,
+  timer: null,
+  lastPos: null,
+  spoken: new Set(),
+  wakeLock: null,
+  finished: false,
+};
+
+// ============================================================
+// MAP
+// ============================================================
+let map, layers = [], posDot, startPin;
+
+window.addEventListener('load', () => {
+  map = L.map('map', { zoomControl: false });
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '© <a href="https://openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+  }).addTo(map);
+  getLocation();
+});
+
+// ============================================================
+// LOCATION
+// ============================================================
+function getLocation() {
+  setPill('Getting location…');
+  if (!navigator.geolocation) { setPill('Location not available'); return; }
+  navigator.geolocation.getCurrentPosition(
+    p => {
+      S.loc = { lat: p.coords.latitude, lng: p.coords.longitude };
+      map.setView([S.loc.lat, S.loc.lng], 15);
+      placePin(S.loc.lat, S.loc.lng);
+      setPill('📍 Ready');
+    },
+    () => {
+      setPill('⚠ Tap to retry location');
+      document.getElementById('loc-pill').onclick = getLocation;
+    },
+    { enableHighAccuracy: true, timeout: 15000 }
+  );
+}
+
+function setPill(t) { document.getElementById('loc-pill').textContent = t; }
+
+function placePin(lat, lng) {
+  const ico = L.divIcon({
+    className: '',
+    html: '<div style="width:22px;height:22px;border-radius:50%;background:#534AB7;border:4px solid white;box-shadow:0 2px 10px rgba(0,0,0,0.3);"></div>',
+    iconSize: [22,22], iconAnchor: [11,11]
+  });
+  if (startPin) map.removeLayer(startPin);
+  startPin = L.marker([lat,lng], { icon: ico }).addTo(map);
+}
+
+// ============================================================
+// PLAN SCREEN CONTROLS
+// ============================================================
+function changeDist(d) {
+  S.miles = Math.min(26.2, Math.max(1, parseFloat((S.miles + d).toFixed(1))));
+  document.getElementById('dist-display').textContent = S.miles.toFixed(1) + ' mi';
+}
+
+function setElev(btn) {
+  document.querySelectorAll('.group-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  S.elev = btn.dataset.v;
+}
+
+async function handleGenerate() {
+  if (CFG.ORS_KEY === 'YOUR_ORS_API_KEY_HERE') {
+    alert('Open index.html in Notepad and replace YOUR_ORS_API_KEY_HERE with your free key from openrouteservice.org\n\nSee SETUP.md for instructions.');
+    return;
+  }
+  if (!S.loc) { alert('Still getting your location. Please wait a moment and try again.'); return; }
+
+  showLoad('Finding routes…');
+  const btn = document.getElementById('gen-btn');
+  btn.disabled = true;
+
+  try {
+    const avoidRoads = document.getElementById('avoid-roads').checked;
+    S.routes = await getRoutes(S.loc.lat, S.loc.lng, S.miles, S.elev, avoidRoads);
+    S.sel = 0;
+    paintRoutes();
+    renderCards();
+    document.getElementById('route-section').classList.remove('hidden');
+    setStartLabel();
+  } catch(e) {
+    alert('Could not generate routes:\n\n' + e.message);
+  } finally {
+    hideLoad();
+    btn.disabled = false;
+    btn.textContent = 'Regenerate routes';
+  }
+}
+
+function pickRoute(i) {
+  S.sel = i;
+  document.querySelectorAll('.route-card').forEach((c, j) => {
+    c.classList.toggle('selected', j === i);
+    c.querySelector('.selected-badge').style.display = j === i ? '' : 'none';
+  });
+  layers.forEach((l, j) => {
+    l.setStyle({ weight: j===i?5:2.5, opacity: j===i?0.92:0.27, dashArray: j===i?null:'8,5' });
+    if (j===i) l.bringToFront();
+  });
+  const pts = S.routes[i].wpts.map(w => [w.lat, w.lng]);
+  map.fitBounds(L.latLngBounds(pts), { padding:[60,60], maxZoom:16 });
+  setStartLabel();
+}
+
+function setStartLabel() {
+  document.getElementById('start-btn').textContent = `Start ${S.routes[S.sel]?.name || 'Route'} →`;
+}
+
+function handleStart() {
+  if (!S.routes[S.sel] || !S.loc) return;
+  beginRun(S.routes[S.sel]);
+}
+
+// ============================================================
+// ROUTING — OpenRouteService API
+// ============================================================
+async function getRoutes(lat, lng, miles, elevPref, avoidRoads) {
+  const meters = Math.round(miles * CFG.MPM);
+  const avoid = avoidRoads ? ['highways'] : [];
+  const seeds = [1, 42, 99];
+
+  const settled = await Promise.allSettled(seeds.map(s => callORS(lat, lng, meters, s, avoid)));
+
+  let routes = settled
+    .map((r, i) => r.status === 'fulfilled' ? parseORS(r.value, i) : null)
+    .filter(Boolean);
+
+  if (!routes.length) {
+    // Surface the actual error from the first failed call
+    const firstFail = settled.find(r => r.status === 'rejected');
+    throw firstFail?.reason || new Error('No routes returned. Check your API key and internet connection.');
+  }
+
+  if (elevPref !== 'any') {
+    routes.sort((a,b) => scoreElev(a, elevPref) - scoreElev(b, elevPref));
+  }
+  return routes.map((r, i) => ({ ...r, id: i, name: CFG.NAMES[i], color: CFG.COLORS[i] }));
+}
+
+async function callORS(lat, lng, meters, seed, avoid) {
+  const body = {
+    coordinates: [[lng, lat]],
+    options: {
+      round_trip: { length: meters, points: 5, seed },
+      ...(avoid.length ? { avoid_features: avoid } : {}),
+    },
+    elevation: true,
+    instructions: true,
+    instructions_format: 'text',
+  };
+
+  let res;
+  try {
+    res = await fetch('https://api.openrouteservice.org/v2/directions/foot-walking/geojson', {
+      method: 'POST',
+      headers: { 'Authorization': CFG.ORS_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch (networkErr) {
+    // This usually means Chrome is blocking the request from a file:// origin
+    throw new Error(
+      'Network error — Chrome is blocking the request.\n\n' +
+      'Fix: Upload index.html to Netlify (free) to get a proper URL.\n' +
+      'Go to netlify.com/drop and drag the file there — takes 10 seconds.'
+    );
+  }
+
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    if (res.status === 401 || res.status === 403) {
+      throw new Error('API key rejected (status ' + res.status + ').\n\nCheck that the key in index.html matches exactly what is shown on your ORS dashboard.');
+    }
+    if (res.status === 429) throw new Error('Daily API limit reached (2,000/day free). Try again tomorrow.');
+    if (res.status === 404) throw new Error('ORS endpoint not found. The API may have changed.');
+    throw new Error('API error ' + res.status + ': ' + txt.slice(0, 200));
+  }
+  return res.json();
+}
+
+function parseORS(gj, idx) {
+  const f = gj.features?.[0];
+  if (!f) throw new Error('Bad API response');
+  const props = f.properties;
+  const sum = props.summary || {};
+  const steps = (props.segments||[]).flatMap(s => s.steps||[]);
+  const wpts = f.geometry.coordinates.map(c => ({ lng:c[0], lat:c[1], ele:c[2]||0 }));
+  const stride = Math.max(1, Math.floor(wpts.length/60));
+  const elevPts = wpts.filter((_,i) => i%stride===0).map(w => w.ele);
+  return {
+    wpts,
+    distMi: ((sum.distance||0)/CFG.MPM).toFixed(1),
+    distM:  sum.distance||0,
+    gainFt: Math.round((sum.ascent||0)*3.281),
+    steps: steps.map(s => ({
+      text: s.instruction||'',
+      street: s.name||'',
+      type: s.type,
+      wpIdx: s.way_points ? s.way_points[1] : 0,
+    })),
+    elevPts,
+  };
+}
+
+function scoreElev(r, pref) {
+  const g = r.gainFt / Math.max(parseFloat(r.distMi), 0.1);
+  if (pref==='flat') return g;
+  if (pref==='moderate') return Math.abs(g-100);
+  if (pref==='hilly') return -g;
+  return 0;
+}
+
+// ============================================================
+// MAP DRAWING
+// ============================================================
+function paintRoutes() {
+  layers.forEach(l => map.removeLayer(l));
+  layers = [];
+  S.routes.forEach((r, i) => {
+    const pts = r.wpts.map(w => [w.lat, w.lng]);
+    const sel = i === S.sel;
+    const layer = L.polyline(pts, {
+      color: r.color, weight: sel?5:2.5,
+      opacity: sel?0.92:0.27,
+      dashArray: sel?null:'8,5',
+      lineCap:'round', lineJoin:'round',
+    }).addTo(map);
+    layer.on('click', () => pickRoute(i));
+    layers.push(layer);
+  });
+  const selPts = S.routes[S.sel].wpts.map(w => [w.lat, w.lng]);
+  map.fitBounds(L.latLngBounds(selPts), { padding:[60,60], maxZoom:16 });
+}
+
+// ============================================================
+// ROUTE CARDS
+// ============================================================
+function renderCards() {
+  const box = document.getElementById('route-cards');
+  box.innerHTML = '';
+  S.routes.forEach((r, i) => {
+    const lbl = r.gainFt < 80 ? 'Flat' : r.gainFt < 220 ? 'Rolling' : 'Hilly';
+    const sel = i === S.sel;
+    const card = document.createElement('div');
+    card.className = 'route-card' + (sel?' selected':'');
+    card.style.setProperty('--c', r.color);
+    card.innerHTML = `
+      <div class="card-header">
+        <div class="color-dot" style="background:${r.color}"></div>
+        <div class="card-name">${r.name}</div>
+        <div class="selected-badge" style="background:${r.color}22;color:${r.color};${sel?'':'display:none'}"">Selected</div>
+      </div>
+      <div class="card-stats">
+        <div class="card-dist" style="color:${r.color}">${r.distMi} mi</div>
+        <div class="card-gain">+${r.gainFt} ft</div>
+        <div class="card-tag" style="background:${r.color}18;color:${r.color}">${lbl}</div>
+      </div>
+      <div class="elev-chart">${elevBars(r.elevPts, r.color)}</div>`;
+    card.onclick = () => pickRoute(i);
+    box.appendChild(card);
+  });
+}
+
+function elevBars(pts, color) {
+  if (!pts?.length) return '';
+  const mn = Math.min(...pts), mx = Math.max(...pts), rng = mx-mn||1;
+  const samp = pts.filter((_,i) => i % Math.max(1,Math.floor(pts.length/50))===0);
+  return samp.map(v =>
+    `<div class="elev-bar" style="height:${Math.max(2,((v-mn)/rng)*24+4)}px;background:${color}"></div>`
+  ).join('');
+}
+
+// ============================================================
+// RUN MODE
+// ============================================================
+const ARROWS = {0:'↑',1:'↗',2:'→',3:'↘',4:'↙',5:'←',6:'↖',7:'↓',10:'🏁',11:'🏁'};
+
+function beginRun(route) {
+  S.stepIdx=0; S.done=0; S.secs=0; S.speed=0;
+  S.paused=false; S.spoken=new Set(); S.lastPos=null; S.finished=false;
+
+  // Switch to run UI
+  document.getElementById('plan-overlay').classList.add('hidden');
+  document.getElementById('run-overlay').classList.remove('hidden');
+  map.invalidateSize();
+
+  // Redraw just selected route, solid
+  layers.forEach(l => map.removeLayer(l));
+  layers = [];
+  const pts = route.wpts.map(w => [w.lat, w.lng]);
+  layers.push(L.polyline(pts, { color:route.color, weight:5, opacity:0.9,
+    lineCap:'round', lineJoin:'round' }).addTo(map));
+  map.fitBounds(L.latLngBounds(pts), { padding:[60,80], maxZoom:16 });
+
+  setTurnCard(route.steps[0], route.steps[1]);
+  say(`Starting your ${route.distMi} mile run. ${route.steps[0]?.text || 'Good luck!'}`);
+
+  // Timer
+  S.timer = setInterval(() => { if(!S.paused){ S.secs++; refreshStats(); } }, 1000);
+
+  // GPS watch
+  S.watchId = navigator.geolocation.watchPosition(
+    p => onPos(p, route),
+    e => console.warn('GPS:', e),
+    { enableHighAccuracy: true, maximumAge: 2000, timeout: 10000 }
+  );
+
+  // Keep screen awake
+  if ('wakeLock' in navigator) {
+    navigator.wakeLock.request('screen')
+      .then(l => { S.wakeLock = l; })
+      .catch(() => {});
+  }
+}
+
+function onPos(pos, route) {
+  if (S.paused) return;
+  const { latitude:lat, longitude:lng, speed } = pos.coords;
+
+  // Move position dot
+  const ico = L.divIcon({
+    className:'',
+    html:'<div style="width:18px;height:18px;border-radius:50%;background:#534AB7;border:3px solid white;box-shadow:0 2px 10px rgba(83,74,183,0.5);"></div>',
+    iconSize:[18,18], iconAnchor:[9,9]
+  });
+  if (!posDot) posDot = L.marker([lat,lng],{icon:ico,zIndexOffset:1000}).addTo(map);
+  else posDot.setLatLng([lat,lng]);
+  map.panTo([lat,lng], { animate:true, duration:0.5 });
+
+  // Accumulate distance (ignore jitter > 50m)
+  if (S.lastPos) {
+    const d = hav(S.lastPos.lat, S.lastPos.lng, lat, lng);
+    if (d < 50) S.done += d;
+  }
+  S.lastPos = { lat, lng };
+  if (speed && speed > 0.5) S.speed = speed;
+  refreshStats();
+  checkTurns(lat, lng, route);
+  checkFinish(lat, lng, route);
+}
+
+function checkTurns(lat, lng, route) {
+  const steps = route.steps;
+  for (let i = S.stepIdx; i < Math.min(S.stepIdx+3, steps.length); i++) {
+    if (S.spoken.has(i)) continue;
+    const wp = route.wpts[steps[i].wpIdx];
+    if (!wp) continue;
+    if (hav(lat, lng, wp.lat, wp.lng) <= CFG.TURN_METERS) {
+      S.spoken.add(i);
+      say(steps[i].text);
+      S.stepIdx = i + 1;
+      setTurnCard(steps[S.stepIdx], steps[S.stepIdx+1]);
+      break;
+    }
+  }
+}
+
+function checkFinish(lat, lng, route) {
+  if (S.finished) return;
+  if (hav(lat,lng,S.loc.lat,S.loc.lng) < 80 && S.done > route.distM * 0.85) {
+    S.finished = true;
+    say('You have arrived! Great run!');
+    setTimeout(() => showSummary(route), 2000);
+  }
+}
+
+function setTurnCard(step, next) {
+  document.getElementById('turn-arrow').textContent = step ? (ARROWS[step.type]||'↑') : '🏁';
+  document.getElementById('turn-text').textContent   = step ? step.text : 'Almost there!';
+  document.getElementById('turn-street').textContent = step?.street || '';
+  document.getElementById('next-label').textContent  = next ? 'Then' : '';
+  document.getElementById('next-arrow').textContent  = next ? (ARROWS[next.type]||'↑') : '';
+}
+
+function refreshStats() {
+  const miles = S.done / CFG.MPM;
+  const pace  = S.done > 50 ? fmt_pace(S.done / Math.max(S.secs,1)) : '--:--';
+  const left  = Math.max(0, (S.routes[S.sel]?.distM||0) - S.done);
+  document.getElementById('s-dist').textContent = miles.toFixed(2);
+  document.getElementById('s-time').textContent = fmt_time(S.secs);
+  document.getElementById('s-pace').textContent = pace;
+  document.getElementById('s-left').textContent = left > 160
+    ? (left/CFG.MPM).toFixed(1)+' mi'
+    : Math.round(left*3.281)+' ft';
+}
+
+function toggleAudio() {
+  S.audioOn = !S.audioOn;
+  const btn = document.getElementById('audio-btn');
+  btn.textContent = S.audioOn ? '🔊 Audio on' : '🔇 Audio off';
+  btn.classList.toggle('muted', !S.audioOn);
+  if (!S.audioOn) speechSynthesis.cancel();
+}
+
+function togglePause() {
+  S.paused = !S.paused;
+  document.getElementById('pause-btn').textContent = S.paused ? '▶ Resume' : '⏸ Pause';
+  document.getElementById('pause-btn').classList.toggle('active', S.paused);
+  document.getElementById('pause-banner').classList.toggle('hidden', !S.paused);
+  say(S.paused ? 'Paused.' : 'Resuming.');
+}
+
+function confirmEnd() {
+  if (confirm('End this run?')) finishRun();
+}
+
+function finishRun() {
+  clearInterval(S.timer);
+  navigator.geolocation.clearWatch(S.watchId);
+  S.wakeLock?.release().catch(()=>{});
+  speechSynthesis.cancel();
+  showSummary(S.routes[S.sel]);
+}
+
+function showSummary(route) {
+  clearInterval(S.timer);
+  navigator.geolocation.clearWatch(S.watchId);
+  S.wakeLock?.release().catch(()=>{});
+  const miles = (S.done/CFG.MPM).toFixed(2);
+  const pace  = S.done>50 ? fmt_pace(S.done/Math.max(S.secs,1)) : '--:--';
+  document.getElementById('sum-name').textContent  = route?.name||'Your run';
+  document.getElementById('sum-dist').textContent  = miles;
+  document.getElementById('sum-time').textContent  = fmt_time(S.secs);
+  document.getElementById('sum-pace').textContent  = pace;
+  document.getElementById('run-overlay').classList.add('hidden');
+  document.getElementById('summary-screen').classList.remove('hidden');
+}
+
+function resetApp() {
+  S.done=0; S.secs=0; S.routes=[];
+  layers.forEach(l=>map.removeLayer(l)); layers=[];
+  if (posDot) { map.removeLayer(posDot); posDot=null; }
+  document.getElementById('summary-screen').classList.add('hidden');
+  document.getElementById('run-overlay').classList.add('hidden');
+  document.getElementById('plan-overlay').classList.remove('hidden');
+  document.getElementById('route-section').classList.add('hidden');
+  document.getElementById('gen-btn').textContent='Find routes';
+  document.getElementById('pause-banner').classList.add('hidden');
+  document.getElementById('pause-btn').textContent='⏸ Pause';
+  document.getElementById('pause-btn').classList.remove('active');
+  document.getElementById('audio-btn').textContent='🔊 Audio on';
+  document.getElementById('audio-btn').classList.remove('muted');
+  map.invalidateSize();
+  if (S.loc) { map.setView([S.loc.lat,S.loc.lng],15); placePin(S.loc.lat,S.loc.lng); }
+}
+
+// ============================================================
+// AUDIO
+// ============================================================
+function say(text) {
+  if (!S.audioOn || !window.speechSynthesis) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.rate=0.95; u.lang='en-US';
+  speechSynthesis.speak(u);
+}
+
+// ============================================================
+// UTILITIES
+// ============================================================
+function hav(la1,lo1,la2,lo2) {
+  const R=6371000, r=x=>x*Math.PI/180;
+  const dLa=r(la2-la1), dLo=r(lo2-lo1);
+  const a=Math.sin(dLa/2)**2+Math.cos(r(la1))*Math.cos(r(la2))*Math.sin(dLo/2)**2;
+  return R*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
+}
+function fmt_time(s) {
+  const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sec=s%60;
+  if(h>0) return `${h}:${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}`;
+  return `${m}:${String(sec).padStart(2,'0')}`;
+}
+function fmt_pace(mps) {
+  if(!mps||mps<0.1) return '--:--';
+  const s=CFG.MPM/mps;
+  return `${Math.floor(s/60)}:${String(Math.round(s%60)).padStart(2,'0')}`;
+}
+function showLoad(t) { document.getElementById('load-text').textContent=t; document.getElementById('loading').classList.remove('hidden'); }
+function hideLoad() { document.getElementById('loading').classList.add('hidden'); }
+</script>
+</body>
+</html>
